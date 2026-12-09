@@ -1,14 +1,14 @@
-trigger by: workflow_dispatch
+trigger by: workflow_run
 current system time:
-UTC: 26-12-09 01:55:00
-北京时间: 26-12-09 09:55:00
+UTC: 26-12-09 02:03:44
+北京时间: 26-12-09 10:03:44
 current cron:
-UTC时间: '29 0,2,4,6,8,9 * * *'
-触发 cron（UTC）：%s\n' "${TRIGGER_CRON:-事件未提供}"
-北京时间: '29
-触发 8,10,12,14,16,17,8 * * *'
-next cron:
 UTC时间: '42 0,2,4,6,7,8 * * *'
 触发 cron（UTC）：%s\n' "${TRIGGER_CRON:-事件未提供}"
 北京时间: '42
 触发 8,10,12,14,15,16,8 * * *'
+next cron:
+UTC时间: '5 0,4,6,7,8 * * *'
+触发 cron（UTC）：%s\n' "${TRIGGER_CRON:-事件未提供}"
+北京时间: '5
+触发 8,12,14,15,16,8 * * *'
