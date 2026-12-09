@@ -1,15 +1,21 @@
 name: 刷步数
-
 on:
   schedule:
     - cron: '29 0,2,4,6,8,9 * * *'
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: 记录定时触发信息
+        if: github.event_name == 'schedule'
+        env:
+          TRIGGER_CRON: ${{ github.event.schedule }}
+        run: |
+          printf 'GitHub 触发 cron（UTC）：%s\n' "${TRIGGER_CRON:-事件未提供}"
+          printf '作业启动时间（北京时间）：%s\n' "$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %z')"
+
       - name: Checkout codes
         uses: actions/checkout@v5
         with:
@@ -17,13 +23,11 @@ jobs:
       - name: Update system and install zsh
         run: |
           sudo -E apt-get -qq update
-          sudo -E apt-get install zsh -y
-          
+          sudo -E apt-get install zsh -y          
       - name: 初始化Python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.10"
-          
+          python-version: "3.10"          
       - name: 开始
         env:
             CONFIG: ${{ secrets.CONFIG }}
@@ -31,7 +35,6 @@ jobs:
         run: |
           pip3 install -r requirements.txt
           python3 main.py
-
       - name: persist tokens
         run: |
           git config user.name github-actions
