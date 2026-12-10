@@ -27,16 +27,13 @@ def get_int_value_default(_config: dict, _key, default):
     return int(_config.get(_key))
 
 
-# 获取当前时间对应的最大和最小步数
-def get_min_max_by_time(hour=None, minute=None):
-    if hour is None:
-        hour = time_bj.hour
-    if minute is None:
-        minute = time_bj.minute
-    time_rate = min((hour * 60 + minute) / (22 * 60), 1)
-    min_step = get_int_value_default(config, 'MIN_STEP', 18000)
-    max_step = get_int_value_default(config, 'MAX_STEP', 25000)
-    return int(time_rate * min_step), int(time_rate * max_step)
+def get_daily_steps(user, beijing_time, min_step, max_step):
+    # 同一账号在同一个北京时间日期内使用相同的随机目标。
+    seed = f"{beijing_time.date().isoformat()}:{user}"
+    target = random.Random(seed).randint(min_step, max_step)
+    target_minute = 22 * 60
+    elapsed_minutes = min(beijing_time.hour * 60 + beijing_time.minute, target_minute)
+    return target * elapsed_minutes // target_minute, target
 
 
 # 虚拟ip地址
@@ -188,9 +185,10 @@ class MiMotionRunner:
         if app_token is None:
             return "登陆失败！", False
 
-        step = str(random.randint(min_step, max_step))
-        self.log_str += f"已设置为随机步数范围({min_step}~{max_step}) 随机值:{step}\n"
-        
+        step, target = get_daily_steps(self.user, time_bj, min_step, max_step)
+        step_date = time_bj.date().isoformat()
+        self.log_str += f"北京时间 {step_date}，今日目标：{target}，本次步数：{step}\n"
+
         user_token_info = user_tokens.get(self.user, {})
         bound_device_id = user_token_info.get("bound_device_id")
         if not bound_device_id and self.user_id:
@@ -200,7 +198,9 @@ class MiMotionRunner:
                 user_tokens[self.user] = user_token_info
                 self.log_str += f"查找到已绑定设备ID: {bound_device_id}\n"
 
-        ok, msg = zeppHelper.post_fake_brand_data(step, app_token, self.user_id, device_id=bound_device_id)
+        ok, msg = zeppHelper.post_fake_brand_data(
+            str(step), app_token, self.user_id, device_id=bound_device_id, step_date=step_date
+        )
         return f"修改步数（{step}）[" + msg + "]", ok
 
 
@@ -286,8 +286,6 @@ def persist_user_tokens():
 
 
 if __name__ == "__main__":
-    # 北京时间
-    time_bj = get_beijing_time()
     encrypt_support = False
     user_tokens = dict()
     if os.environ.__contains__("AES_KEY") is True:
@@ -348,7 +346,11 @@ if __name__ == "__main__":
     if users is None or passwords is None:
         print("未正确配置账号密码，无法执行")
         exit(1)
-    min_step, max_step = get_min_max_by_time()
+    min_step = get_int_value_default(config, 'MIN_STEP', 18000)
+    max_step = get_int_value_default(config, 'MAX_STEP', 25000)
+    if not 0 <= min_step <= max_step:
+        print("步数配置有误，需满足 0 <= MIN_STEP <= MAX_STEP")
+        exit(1)
     use_concurrent = config.get('USE_CONCURRENT')
     if use_concurrent is not None and use_concurrent == 'True':
         use_concurrent = True
@@ -356,4 +358,6 @@ if __name__ == "__main__":
         print(f"多账号执行间隔：{sleep_seconds}")
         use_concurrent = False
     # endregion
+    # 同一次运行共用北京时间，保证步数和提交日期一致。
+    time_bj = get_beijing_time()
     execute()

@@ -5,6 +5,11 @@ on:
     - cron: '27 0,2,4,6,7,8 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: mimotion-step-submission
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   build:
     runs-on: ubuntu-latest
