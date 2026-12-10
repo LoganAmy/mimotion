@@ -14,6 +14,7 @@ import os
 from util.aes_help import encrypt_data, decrypt_data
 import util.zepp_helper as zeppHelper
 import util.push_util as push_util
+from util.step_progress import STEP_SLOTS, StepProgress
 
 try:
     from dotenv import load_dotenv
@@ -27,13 +28,9 @@ def get_int_value_default(_config: dict, _key, default):
     return int(_config.get(_key))
 
 
-def get_daily_steps(user, beijing_time, min_step, max_step):
-    # 同一账号在同一个北京时间日期内使用相同的随机目标。
-    seed = f"{beijing_time.date().isoformat()}:{user}"
-    target = random.Random(seed).randint(min_step, max_step)
-    target_minute = 22 * 60
-    elapsed_minutes = min(beijing_time.hour * 60 + beijing_time.minute, target_minute)
-    return target * elapsed_minutes // target_minute, target
+def get_step_slot(beijing_time):
+    elapsed_minutes = beijing_time.hour * 60 + beijing_time.minute
+    return next((slot for slot in reversed(STEP_SLOTS) if slot[0] <= elapsed_minutes), None)
 
 
 # 虚拟ip地址
@@ -162,6 +159,7 @@ class MiMotionRunner:
             self.log_str += f"登录提取的 access_token 无效：{msg}"
             return None
 
+        self.user_id = user_id
         user_token_info = dict()
         user_token_info["access_token"] = access_token
         user_token_info["login_token"] = login_token
@@ -178,16 +176,12 @@ class MiMotionRunner:
         return app_token
 
     # 主函数
-    def login_and_post_step(self, min_step, max_step):
+    def login_and_post_step(self, step, step_date):
         if self.invalid:
             return "账号或密码配置有误", False
         app_token = self.login()
         if app_token is None:
             return "登陆失败！", False
-
-        step, target = get_daily_steps(self.user, time_bj, min_step, max_step)
-        step_date = time_bj.date().isoformat()
-        self.log_str += f"北京时间 {step_date}，今日目标：{target}，本次步数：{step}\n"
 
         user_token_info = user_tokens.get(self.user, {})
         bound_device_id = user_token_info.get("bound_device_id")
@@ -211,7 +205,25 @@ def run_single_account(total, idx, user_mi, passwd_mi):
     log_str = f"[{format_now()}]\n{idx_info}账号：{desensitize_user_name(user_mi)}\n"
     try:
         runner = MiMotionRunner(user_mi, passwd_mi)
-        exec_msg, success = runner.login_and_post_step(min_step, max_step)
+        with step_progress.account_lock(runner.user):
+            previous = step_progress.get(runner.user)
+            if step_slot is None:
+                exec_msg, success = "尚未到北京时间 08:40，跳过提交", None
+            elif previous and previous["slot"] >= step_slot[0]:
+                exec_msg = f"当前时段已完成，上次成功步数：{previous['steps']}"
+                success = None
+            else:
+                slot, percent = step_slot
+                seed = f"{step_progress.date}:{runner.user}"
+                target = previous["target"] if previous else random.Random(seed).randint(min_step, max_step)
+                step = max(target * percent // 100, previous["steps"] if previous else 0)
+                slot_time = f"{slot // 60:02d}:{slot % 60:02d}"
+                runner.log_str += (
+                    f"北京时间 {step_progress.date} {slot_time} 时段，今日目标：{target}，本次步数：{step}\n"
+                )
+                exec_msg, success = runner.login_and_post_step(step, step_progress.date)
+                if success:
+                    step_progress.record_success(runner.user, slot, step, target)
         log_str += runner.log_str
         log_str += f'{exec_msg}\n'
         exec_result = {"user": user_mi, "success": success,
@@ -245,15 +257,14 @@ def execute():
                     time.sleep(sleep_seconds)
         if encrypt_support:
             persist_user_tokens()
-        success_count = 0
-        push_results = []
-        for result in exec_results:
-            push_results.append(result)
-            if result['success'] is True:
-                success_count += 1
-        summary = f"\n执行账号总数{total}，成功：{success_count}，失败：{total - success_count}"
+        push_results = [result for result in exec_results if result["success"] is not None]
+        success_count = sum(result["success"] is True for result in push_results)
+        failed_count = len(push_results) - success_count
+        skipped_count = total - len(push_results)
+        summary = f"\n执行账号总数{total}，成功：{success_count}，失败：{failed_count}，跳过：{skipped_count}"
         print(summary)
-        push_util.push_results(push_results, summary, push_config)
+        if push_results:
+            push_util.push_results(push_results, summary, push_config)
     else:
         print(f"账号数长度[{len(user_list)}]和密码数长度[{len(passwd_list)}]不匹配，跳过执行")
         exit(1)
@@ -360,4 +371,13 @@ if __name__ == "__main__":
     # endregion
     # 同一次运行共用北京时间，保证步数和提交日期一致。
     time_bj = get_beijing_time()
+    step_slot = get_step_slot(time_bj)
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not encrypt_support:
+        print("GitHub Actions 需要配置 16 字节的 AES_KEY 以保存各账号的步数进度")
+        exit(1)
+    try:
+        step_progress = StepProgress(time_bj.date().isoformat(), aes_key if encrypt_support else None)
+    except (OSError, ValueError, KeyError):
+        print("无法读取步数进度，请检查进度文件和 AES_KEY")
+        exit(1)
     execute()

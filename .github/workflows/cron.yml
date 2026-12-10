@@ -6,6 +6,11 @@ on:
       - completed
   workflow_dispatch:
 
+concurrency:
+  group: mimotion-step-submission
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   repo-sync:
     runs-on: ubuntu-latest
@@ -15,6 +20,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：README
+          ref: master
       - name: random cron
         run: |
           source cron_convert.sh

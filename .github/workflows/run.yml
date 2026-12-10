@@ -16,9 +16,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout codes
+        id: checkout
         uses: actions/checkout@v5
         with:
           token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：README
+          ref: master
       - name: Update system and install zsh
         run: |
           sudo -E apt-get -qq update
@@ -37,10 +39,19 @@ jobs:
           pip3 install -r requirements.txt
           python3 main.py
 
-      - name: persist tokens
+      - name: 保存步数进度和登录缓存
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
-          git add .
-          git commit -m "persist tokens trigger by ${{ github.event_name }}"
-          git push origin master
+          for file in encrypted_tokens.data encrypted_step_progress.data; do
+            if [ -f "$file" ]; then
+              git add -- "$file"
+            fi
+          done
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "Persist step progress and tokens"
+          git pull --rebase origin master
+          git push origin HEAD:master
